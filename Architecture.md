@@ -4,6 +4,8 @@ PSP-ICE is designed as a distributed in-car entertainment system using a Sony PS
 
 The system separates the lightweight PSP client from the more powerful Linux gateway. This allows computationally expensive tasks such as CarPlay integration, networking, media processing, and vehicle integration to be handled outside the PSP.
 
+The architecture also separates **display, input, and audio paths**. Audio does not have to pass through the PSP when the vehicle can handle it directly.
+
 ---
 
 # System Overview
@@ -25,7 +27,6 @@ The long-term architecture is:
                     │ Media / networking   │
                     └──────────┬───────────┘
                                │
-                               │
                                ▼
                     ┌──────────────────────┐
                     │    PSP-ICE Gateway   │
@@ -33,22 +34,24 @@ The long-term architecture is:
                     │                      │
                     │ Protocol             │
                     │ Video processing     │
-                    │ Audio processing     │
+                    │ Audio routing        │
                     │ Input handling       │
                     │ Vehicle integration  │
-                    └───────┬───────┬──────┘
-                            │       │
-                         Wi-Fi      │ AUX
-                            │       │
-                            ▼       ▼
+                    └───────┬──────┬───────┘
+                            │      │
+                         Wi-Fi    Audio
+                            │      │
+                            ▼      ▼
                     ┌──────────┐  ┌──────────────┐
-                    │   PSP    │  │ Mercedes     │
-                    │ Display  │  │ Stereo       │
-                    │ + Input  │  │              │
+                    │   PSP    │  │ Car Stereo   │
+                    │ Display  │  │              │
+                    │ + Input  │  │ AUX / BT     │
                     └──────────┘  └──────────────┘
 ```
 
-The gateway acts as the central processing system.
+The CarPlay gateway and PSP-ICE gateway may eventually run on the same Linux system. They are logically separated components so that the PSP-ICE transport layer does not depend on a particular CarPlay implementation.
+
+The gateway acts as the central processing system, while the PSP acts primarily as a display and physical input terminal.
 
 ---
 
@@ -64,7 +67,7 @@ Its primary responsibilities are:
 * Sending controller input
 * Receiving display data
 * Rendering the user interface/video
-* Receiving future audio data
+* Providing optional audio output when AUX mode is selected
 * Maintaining the PSP-side protocol state
 
 The PSP is intentionally kept lightweight.
@@ -114,13 +117,16 @@ Its responsibilities will eventually include:
 * PSP network communication
 * Protocol handling
 * Video processing
-* Audio processing
+* Audio routing
 * CarPlay integration
 * Input routing
 * Vehicle integration
 * Connection management
+* Diagnostics
 
 The gateway is deliberately separated from the PSP so that future functionality can be added without requiring the PSP to perform computationally expensive work.
+
+The CarPlay and PSP-ICE gateway components may run as separate processes or as part of the same application depending on the final implementation.
 
 Current gateway structure:
 
@@ -145,7 +151,7 @@ The PSP and gateway communicate using the PSP-ICE protocol over UDP.
 ```text
 PSP
  │
- │ UDP
+ │ UDP / Wi-Fi
  │
  ▼
 PSP-ICE Gateway
@@ -167,6 +173,8 @@ AUDIO
 ```
 
 This allows different types of traffic to be handled independently.
+
+The protocol is designed around low latency and imperfect wireless connectivity.
 
 ---
 
@@ -201,6 +209,15 @@ PSP                         Gateway
 
 Future versions can extend this handshake with capability negotiation.
 
+Possible capabilities include:
+
+* Supported video formats
+* Audio capabilities
+* Input features
+* PSP model
+* Protocol version
+* Display resolution
+
 ---
 
 # Input Path
@@ -233,6 +250,8 @@ This includes:
 * Analog Y
 
 The gateway can therefore use the newest valid input state without requiring every individual packet to arrive.
+
+This is preferable for real-time controls because an old input state is generally less useful than the newest state.
 
 ---
 
@@ -268,34 +287,258 @@ The exact video codec and packetization system are not yet finalized.
 
 The architecture is intentionally designed so that the video implementation can change without requiring a complete redesign of the rest of the system.
 
+Video is treated as latency-sensitive data. Stale frames or packets may be dropped rather than blocking newer video or input traffic.
+
 ---
 
-# Audio Path
+# Audio Architecture
 
-Audio is intended to be handled primarily by the gateway.
+Audio is intentionally independent from the PSP display and input paths.
 
-The long-term path is:
+PSP-ICE supports multiple possible audio routes depending on the vehicle hardware.
+
+The main planned modes are:
 
 ```text
-iPhone / CarPlay
-       │
-       ▼
-Linux gateway
-       │
-       ├──────────────► PSP
-       │
-       ▼
-      AUX
-       │
-       ▼
-Mercedes stereo
+AUX / PSP
+Bluetooth → Car
+Automatic
 ```
 
-The PSP-ICE protocol reserves an audio channel for future digital audio transport.
+The selected audio mode should be configurable rather than hard-coded into the PSP client.
 
-The initial vehicle design is expected to use the gateway's audio output directly into the car stereo through AUX where possible.
+---
 
-This avoids requiring the PSP to act as the primary audio device.
+## AUX / PSP Mode
+
+In AUX mode, audio is delivered to the PSP and the PSP's audio output is connected to the vehicle stereo.
+
+```text
+                         iPhone
+                           │
+                           │ CarPlay
+                           ▼
+                    ┌───────────────┐
+                    │ Linux Gateway │
+                    └───────┬───────┘
+                            │
+                    Video / Input
+                            │
+                           Wi-Fi
+                            │
+                            ▼
+                          PSP
+                            │
+                          Audio
+                            │
+                           AUX
+                            │
+                            ▼
+                      Car Stereo
+```
+
+Advantages:
+
+* Works with vehicles that only provide AUX
+* Does not require Bluetooth audio support
+* Keeps the audio path simple
+* Useful for development and older vehicles
+
+The PSP is only responsible for local audio playback in this mode.
+
+---
+
+## Bluetooth → Car Mode
+
+Bluetooth mode allows the phone's audio to bypass the PSP.
+
+The display and input connection remains:
+
+```text
+iPhone
+  │
+  │ CarPlay
+  ▼
+PSP-ICE Gateway
+  │
+  │ Wi-Fi
+  ▼
+PSP
+```
+
+while the phone can separately connect to a compatible car stereo:
+
+```text
+iPhone
+  │
+  │ Bluetooth
+  ▼
+Car Stereo
+```
+
+Combined:
+
+```text
+                         ┌──────────────┐
+                         │    iPhone    │
+                         └──────┬───────┘
+                                │
+                 ┌──────────────┴──────────────┐
+                 │                             │
+              CarPlay                      Bluetooth
+                 │                             │
+                 ▼                             ▼
+       ┌──────────────────┐          ┌────────────────┐
+       │ PSP-ICE Gateway  │          │  Car Stereo    │
+       └────────┬─────────┘          │                │
+                │                    │ Audio          │
+              Wi-Fi                  │ Hands-free*    │
+                │                    │ AVRCP*         │
+                ▼                    └────────────────┘
+             PSP
+          Display/Input
+```
+
+In this mode:
+
+* Music/audio can be handled directly by the car stereo
+* The PSP does not need to receive audio
+* The PSP can remain focused on display and input
+* Hands-free calling may be available through the stereo
+* AVRCP media controls may be available
+* Steering-wheel media controls may continue to work through the car stereo
+
+`*` Availability depends on the specific car stereo and Bluetooth profiles it supports.
+
+PSP-ICE should not assume that every Bluetooth head unit supports HFP, AVRCP, or steering-wheel integration.
+
+---
+
+## Why Bluetooth Mode Exists
+
+Routing all audio through the PSP is unnecessary when the vehicle already has a capable Bluetooth audio system.
+
+Bluetooth mode allows PSP-ICE to use the PSP for what it is good at:
+
+```text
+Display
+Input
+User interface
+```
+
+while allowing the vehicle stereo to handle:
+
+```text
+Audio
+Calls
+Media controls
+Steering-wheel controls
+```
+
+where supported.
+
+This also avoids unnecessary audio encoding, transport, decoding, and playback work on the PSP.
+
+---
+
+# Audio Mode Selection
+
+A future PSP-ICE settings interface should expose an audio output selection such as:
+
+```text
+Audio Output
+
+● AUX / PSP
+○ Bluetooth → Car
+○ Automatic
+```
+
+### AUX / PSP
+
+Audio is sent through the PSP and connected to the stereo through AUX.
+
+### Bluetooth → Car
+
+The phone connects directly to the compatible car stereo for audio.
+
+### Automatic
+
+PSP-ICE may select the appropriate route based on the configured vehicle and available connections.
+
+Explicit manual selection should always remain available.
+
+---
+
+# Audio Channel
+
+The PSP-ICE protocol reserves an audio channel:
+
+```text
+CONTROL
+VIDEO
+INPUT
+AUDIO
+```
+
+The audio channel can be used when the PSP is acting as the audio endpoint.
+
+Bluetooth car mode does not require audio packets to be transported to the PSP.
+
+This distinction is important:
+
+```text
+AUX mode:
+
+Gateway ──Audio──► PSP ──AUX──► Stereo
+
+
+Bluetooth mode:
+
+Gateway ──Video/Input──► PSP
+
+iPhone ──Bluetooth──► Stereo
+```
+
+The audio subsystem should therefore be implemented as an abstraction rather than being permanently tied to the PSP.
+
+---
+
+# Input and Vehicle Controls
+
+PSP buttons and analog input are transported from the PSP to the gateway.
+
+```text
+PSP
+ │
+ │ Input
+ ▼
+PSP-ICE Gateway
+ │
+ ├──► CarPlay controls
+ ├──► Application controls
+ └──► Vehicle integration
+```
+
+Bluetooth car mode introduces another independent control path.
+
+A compatible car stereo may communicate with the phone using Bluetooth media/call profiles.
+
+For example:
+
+```text
+Steering wheel
+      │
+      ▼
+Car Stereo
+      │
+      │ AVRCP / Bluetooth
+      ▼
+iPhone
+```
+
+This means steering-wheel media controls can potentially continue working without every control event passing through the PSP.
+
+Vehicle-specific controls that are not exposed through Bluetooth can be handled through future vehicle interfaces.
 
 ---
 
@@ -303,7 +546,7 @@ This avoids requiring the PSP to act as the primary audio device.
 
 CarPlay integration is intentionally separated from the PSP client.
 
-The expected architecture is:
+The expected logical architecture is:
 
 ```text
                          iPhone
@@ -325,9 +568,11 @@ The expected architecture is:
 
 The CarPlay layer is responsible for communicating with the iPhone.
 
-PSP-ICE is responsible for transporting the resulting display, input, and audio data to and from the PSP/gateway system.
+PSP-ICE is responsible for transporting the resulting display and input data between the gateway and PSP.
 
-This separation allows the PSP-ICE transport protocol to remain independent of the specific CarPlay implementation.
+Audio may either be handled by the gateway/PSP or bypass the PSP entirely depending on the selected audio mode.
+
+The CarPlay implementation should therefore remain replaceable.
 
 ---
 
@@ -345,6 +590,7 @@ Potential vehicle integrations include:
 * Display startup/shutdown
 * Audio routing
 * Vehicle status
+* Steering-wheel controls
 * Future ESP32-based electronics
 
 The architecture should therefore look like:
@@ -435,17 +681,23 @@ Video decoding and rendering can then be developed independently of CarPlay.
 
 ---
 
-## Stage 5 — Audio
+## Stage 5 — Audio Abstraction
+
+The audio subsystem should first be implemented independently of CarPlay.
 
 ```text
-Gateway
-   │
-   ├────► PSP audio
-   │
-   └────► Car stereo
+                    Audio System
+                         │
+              ┌──────────┴──────────┐
+              │                     │
+              ▼                     ▼
+         AUX / PSP            Bluetooth / Car
+              │                     │
+              ▼                     ▼
+             PSP                Car Stereo
 ```
 
-Audio transport and synchronization can be developed after video.
+This allows audio routing to be tested separately from the CarPlay implementation.
 
 ---
 
@@ -462,10 +714,36 @@ PSP-ICE Gateway
   │
   ├────► Video → PSP
   ├────► Input ← PSP
-  └────► Audio → Stereo
+  │
+  └────► Audio routing
+              │
+              ├──► PSP / AUX
+              │
+              └──► Direct Bluetooth → Car
 ```
 
 At this point the individual development components become a complete system.
+
+---
+
+## Stage 7 — Vehicle Integration
+
+Vehicle-specific functionality can then be introduced.
+
+```text
+PSP-ICE Gateway
+       │
+       ├── PSP
+       ├── CarPlay
+       ├── Audio
+       │
+       └── Vehicle Interface
+                │
+                ├── Power
+                ├── Ignition
+                ├── Controls
+                └── Future ESP32
+```
 
 ---
 
@@ -502,20 +780,36 @@ Wi-Fi
  ↓
 PSP-ICE Gateway
  ↓
-CarPlay / Application
+CarPlay / Application / Vehicle
 ```
 
-## Audio
+## Audio — AUX Mode
 
 ```text
 iPhone / CarPlay
        ↓
 Gateway
        ↓
-Audio processing
+Audio
        ↓
-Mercedes stereo
+PSP
+       ↓
+AUX
+       ↓
+Car Stereo
 ```
+
+## Audio — Bluetooth Mode
+
+```text
+iPhone
+   │
+   ├── CarPlay → PSP-ICE Gateway → Wi-Fi → PSP
+   │
+   └── Bluetooth ───────────────────────→ Car Stereo
+```
+
+In Bluetooth mode, the PSP does not need to receive or decode the audio stream.
 
 ---
 
@@ -549,6 +843,7 @@ Networking
 Media
 CarPlay
 Processing
+Audio routing
 Vehicle integration
 ```
 
@@ -583,6 +878,8 @@ AUDIO
 
 as separate traffic classes.
 
+A failure in the audio subsystem should not require the PSP display or input subsystem to stop functioning.
+
 ---
 
 # Future Hardware
@@ -597,8 +894,11 @@ Possible production hardware could be a compact Linux computer capable of:
 * Video processing
 * Audio output
 * CarPlay communication
+* Bluetooth connectivity where required
 * Low-power operation
 * Automotive startup/shutdown
+
+Possible hardware includes a Raspberry Pi or another Linux-capable SBC.
 
 The architecture is designed so the software can eventually move from:
 
@@ -626,7 +926,11 @@ The PSP-ICE protocol should not depend on a specific CarPlay implementation.
 
 ### Separate subsystems
 
-Networking, media, CarPlay, and vehicle functionality should remain modular.
+Networking, media, CarPlay, audio, and vehicle functionality should remain modular.
+
+### Keep audio independent
+
+The system should not require audio to pass through the PSP when the vehicle can handle audio directly.
 
 ### Design for unreliable Wi-Fi
 
@@ -640,13 +944,26 @@ Every major subsystem should be testable independently.
 
 The core system should work on a development PC without requiring the Mercedes hardware.
 
+### Support multiple vehicle configurations
+
+A vehicle may provide:
+
+```text
+AUX only
+Bluetooth
+AUX + Bluetooth
+Future custom audio/control hardware
+```
+
+PSP-ICE should be able to adapt to these configurations without changing the core PSP client.
+
 ---
 
 # Current vs. Final Architecture
 
 The current prototype is much smaller than the planned final system.
 
-### Current
+## Current
 
 ```text
 ┌─────────┐
@@ -663,7 +980,7 @@ The current prototype is much smaller than the planned final system.
 └─────────────┘
 ```
 
-### Planned
+## Planned
 
 ```text
                          ┌─────────────┐
@@ -688,18 +1005,37 @@ The current prototype is much smaller than the planned final system.
                      │ Vehicle Interface  │
                      └───────┬──────┬─────┘
                              │      │
-                           Wi-Fi    AUX
+                           Wi-Fi    Audio
                              │      │
                              ▼      ▼
-                         ┌──────┐ ┌─────────┐
-                         │ PSP  │ │ Mercedes│
-                         │      │ │ Stereo  │
-                         └──────┘ └─────────┘
+                         ┌──────┐ ┌─────────────┐
+                         │ PSP  │ │ Car Stereo  │
+                         │      │ │             │
+                         │      │ │ AUX / BT    │
+                         └──────┘ └─────────────┘
 ```
 
-The architecture therefore evolves from a simple PSP networking prototype into a modular in-car multimedia system.
+With Bluetooth mode, the final system can additionally provide:
 
----
+```text
+                         ┌─────────────┐
+                         │   iPhone    │
+                         └──────┬──────┘
+                                │
+                  ┌─────────────┴─────────────┐
+                  │                           │
+               CarPlay                    Bluetooth
+                  │                           │
+                  ▼                           ▼
+          PSP-ICE Gateway              Car Stereo
+                  │
+                Wi-Fi
+                  │
+                  ▼
+                 PSP
+```
+
+## The architecture therefore evolves from a simple PSP networking prototype into a modular in-car multimedia system capable of supporting multiple audio and vehicle configurations.
 
 # Related Documentation
 
