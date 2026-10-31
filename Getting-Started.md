@@ -89,11 +89,11 @@ PSP-ICE/
 
 ---
 
-# Setting up the PSP SDK
+# Setting up the PSPSDK
 
-Make sure the PSP development toolchain is installed and available.
+Make sure the PSPSDK is installed and available.
 
-A typical PSPSDK installation may use:
+A typical PSPSDK installation normally uses:
 
 ```bash
 export PSPDEV=/usr/local/pspdev
