@@ -60,3 +60,5 @@ For the communication protocol, see [[Protocol]].
 
 For the system design, see [[Architecture]].
 
+If you have any specific question, you can open and [Issue](https://github.com/LemosPT/PSP-ICE/issues) or Join our [Discord Community](https://discord.gg/FMMStG2TrB) to access our Forum and get Support
+
