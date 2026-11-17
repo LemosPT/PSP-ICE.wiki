@@ -69,7 +69,7 @@ The Media Engine is particularly interesting because homebrew developers can inv
 
 ### Important research
 
-**[[PSP Media Engine — Cracking the Unknown](https://github.com/mcidclan/psp-media-engine-cracking-the-unknown)](https://github.com/mcidclan/psp-media-engine-cracking-the-unknown)**
+**[[PSP Media Engine — Cracking the Unknown](https://github.com/mcidclan/psp-media-engine-cracking-the-unknown)]**
 
 Research by `mcidclan` investigating the internal workings of the Media Engine.
 
